@@ -50,20 +50,24 @@ because the laptop changed.
    `Test-NetConnection 192.168.50.2 -Port 22`, and log in with the new key:
    `ssh -i "$env:USERPROFILE\.ssh\de10_n3" root@192.168.50.2`.
    A blank console password does not override the board's key-only SSH policy.
-5. Permit inbound UDP 5000 for the Python receiver on the acquisition interface/
+5. Check the receiver port is free first (`Get-NetUDPEndpoint -LocalPort <port>`).
+   National Instruments services commonly hold UDP 5000 (`nidmsrv`) and 5001
+   (`lktsrv`), giving `WinError 10013`; the Windows README therefore uses UDP
+   5005. Do not stop third-party services to free a port. Permit inbound UDP on
+   the chosen port for the Python receiver on the acquisition interface/
    appropriate network profile. Keep the firewall enabled. Administrative
    adapter/firewall changes require the host's normal privilege mechanism.
 6. From `N3-Codes-Ethernet/ethernet/multi_fpga_receiver`, run:
 
    ```powershell
-   py -3 receiver.py --config config/direct_link_192_168_50.json --log-dir ../logs/windows_run_001
+   py -3 receiver.py --config config/direct_link_192_168_50_udp5005.json --log-dir ../logs/windows_run_001
    ```
 
 7. On the DE10, point the ARM sender at the new receiver's actual address. For
    the already-installed simulated replay example:
 
    ```sh
-   /home/root/n3-tools/n3_udp_sender --input /home/root/n3-tools/SIMULATED_records.bin --id 1 --dest 192.168.50.1
+   /home/root/n3-tools/n3_udp_sender --input /home/root/n3-tools/SIMULATED_records.bin --id 1 --dest 192.168.50.1 --port 5005
    ```
 
 Stop and use a fresh receiver/log directory for the next replay. The sender
@@ -83,3 +87,20 @@ https://github.com/khkim37382/FPGA_Ethernet/blob/main/README_WINDOWS.md
 For a new client, resolve the authorization bootstrap before telling the user
 to SSH: a newly generated private/public pair does not install itself on a
 key-only board. Use the trusted old host or UART to append its public key.
+
+## Observed lessons — Windows x64, 2026-12-07
+
+- Trigger: receiver bind failed with `WinError 10013` on 5000, then 5001.
+  `Get-NetUDPEndpoint` showed NI Domain Service and NI Time Synchronization
+  as owners. Resolution: UDP 5005 with a firewall rule scoped to the board
+  address and adapter. Verified: 5-record replay exact match; a 5 s unthrottled
+  stream received 53,659 of 53,839 datagrams (about 123 Mbit/s, 0.33% loss).
+- Trigger: `New-NetIPAddress` returned "The object already exists". The host
+  address was still on the disconnected onboard NIC from an earlier setup,
+  while the board was on a USB adapter. Resolution: back up and move the
+  address; Windows rejects one IPv4 address on two adapters.
+- Trigger: board accepted root SSH with no key or password. The card was the
+  stock Terasic Angstrom image with static eth0, not the prepared key-only
+  card. Keep it on the isolated link; Stage A works, N3 acquisition does not.
+- Elevation: adapter/firewall changes ran via an elevated PowerShell (UAC
+  approved by the user), not by weakening the firewall.

@@ -15,7 +15,10 @@ def render(states: dict[int, FpgaState], timeout: float, malformed: int, ip_warn
         pps, mbps = state.rates(now)
         total_pps += pps
         total_mbps += mbps
-        status = "ACTIVE " if state.active(timeout, now) else "OFFLINE"
+        if state.sender_stopped:
+            status = "STOPPED"
+        else:
+            status = "ACTIVE " if state.active(timeout, now) else "OFFLINE"
         line = (
             f"{fpga_id:2d}  {state.expected_ip:15s}  {status} {pps:7.0f}  {mbps:8.3f}  "
             f"{state.packets_received:11d} {state.packets_lost:8d} {state.out_of_order:3d} "

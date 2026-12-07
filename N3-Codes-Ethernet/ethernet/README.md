@@ -69,7 +69,11 @@ Packet type **2** uses the existing receiver's **version-1, 26-byte header**,
 board IDs 1..12, uint32 per-board packet sequences, big-endian byte order,
 and CRC-32/IEEE. This differs from the older single-board `DS10` protocol.
 See `multi_fpga_receiver/docs/packet-layout.md` for the unchanged outer header.
-Type 1 remains uint16 samples.
+Type 1 remains uint16 samples. Type **3** is a heartbeat the sender adds (start,
+about once a second, and three `stopped` copies on exit; `--heartbeat-ms 0`
+disables it). It carries the next data sequence, so the receiver can count
+packets lost after the last one it received and tell an idle board from a dead
+one; see the packet-layout document.
 
 A type-2 payload has 1..50 complete 28-byte records:
 

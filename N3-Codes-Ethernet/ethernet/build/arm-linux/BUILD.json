@@ -1,17 +1,20 @@
 {
-  "target": "arm-linux-musleabihf",
+  "target": "armv7l Linux, glibc (Terasic DE10-Standard Angstrom v2014.12 image)",
   "cpu": "cortex_a9",
-  "format": "ELF32 little endian ARM EABI5, static, stripped",
-  "compiler": "Zig 0.17.1",
-  "compiler_source": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
-  "compiler_archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
-  "binary_sha256": "b324547da5399a94154e1109ed61ff30d74c7bf2b9e34bcce4d8a1b98619259d",
-  "binary_bytes": 54644,
-  "source_sha256": {
-    "bridge/n3_udp_sender.c": "b17009caac57fb4a549dda744289dc6b327306c4e5938a3a224dd04e5dc25f80",
+  "format": "ELF32 little endian ARM EABI5, dynamically linked against the board image glibc 2.20, stripped",
+  "compiler": "gcc (Linaro GCC 4.9-2014.11) 4.9.3, native on the board",
+  "flags": "-O2 -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -s",
+  "flags_note": "gcc < 5 falsely warns on designated initializers; static linking failed (image lacks complete static libc)",
+  "binary_sha256": "541d5e2e1acfb6c9159c64c60f6a08bdc7a061c256e15c259a5eb21d6261622e",
+  "binary_bytes": 10856,
+  "source_sha256_lf_normalized": {
+    "bridge/n3_udp_sender.c": "48e3eb00b44a8cb5a20311dfff2383e059a04c277fca5274f4890db8d221c783",
     "bridge/n3_record.h": "2687f6c16932e98173c57473ea814e987b74e327c51517ecbee3528df8fdc52f",
-    "multi_fpga_receiver/bridge/fpga_udp_bridge.c": "deb427cce2ea939f7a058602fb84d85615bd66ce33329d9efe1e799169800903",
-    "multi_fpga_receiver/bridge/fpga_udp_bridge.h": "f8c22dc3ac016d00ad23888d5faae5278fc74a083d8114d609c9cbb6949afd92"
+    "multi_fpga_receiver/bridge/fpga_udp_bridge.c": "14e5f93595000382131cb49434fe748267e92342b2745f6d47662e04b52e5f3f",
+    "multi_fpga_receiver/bridge/fpga_udp_bridge.h": "7ce1c809cf4c32f97db93a8769036509c62bc8ff12f3827b004de2766979c764"
   },
-  "validation": "Cross-compiled successfully. ELF architecture inspected. Not executed on the physical HPS."
+  "built": "2026-12-07",
+  "validation": "C bridge self-test (incl. heartbeat byte image) passed on the board. Run physically on two DE10-Standard boards through a switch to a Windows receiver: replay exact, heartbeats start/stopped received, flat-out loss totals exact (received + lost = sent).",
+  "previous_build": "Zig 0.17.1 arm-linux-musleabihf static build, sha256 b324547da5399a94154e1109ed61ff30d74c7bf2b9e34bcce4d8a1b98619259d (no heartbeat support)",
+  "rebuild": "make arm (Zig, static musl) or natively on the board with the flags above"
 }

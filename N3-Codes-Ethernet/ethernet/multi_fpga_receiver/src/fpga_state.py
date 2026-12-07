@@ -4,6 +4,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+from .packet import HEARTBEAT_START, HEARTBEAT_STOPPED
+
 
 @dataclass
 class FpgaState:
@@ -21,6 +23,11 @@ class FpgaState:
     out_of_order: int = 0
     application_drops: int = 0
     ip_mismatches: int = 0
+    heartbeats_received: int = 0
+    last_heartbeat_state: int | None = None
+    records_reported: int | None = None
+    sender_stopped: bool = False
+    sender_restarts: int = 0
     payload_buffer: deque[memoryview] = field(init=False)
     _recent: deque[tuple[float, int]] = field(default_factory=deque, init=False)
     _seen: set[int] = field(default_factory=set, init=False)
@@ -55,6 +62,7 @@ class FpgaState:
                latest_sample: int | None = None) -> None:
         now = time.monotonic() if now is None else now
         self.observe_sequence(sequence)
+        self.sender_stopped = False
         self.latest_timestamp = timestamp
         if latest_sample is not None:
             self.latest_sample = latest_sample
@@ -67,6 +75,40 @@ class FpgaState:
         if len(self.payload_buffer) == self.buffer_capacity:
             self.application_drops += 1
         self.payload_buffer.append(payload)
+
+    def observe_heartbeat(self, next_sequence: int, state: int, records_sent: int,
+                          now: float | None = None) -> int:
+        """Apply a type-3 heartbeat; returns how many packets it newly revealed as lost.
+
+        next_sequence is the sequence the sender's NEXT data packet will use, so
+        every sequence before it has been sent. Data packets after the last one
+        received that never arrived are therefore counted here, which plain
+        gap detection cannot do. A heartbeat that is older than data already
+        seen is ignored. A START heartbeat that does not continue the current
+        stream marks a sender restart and resets sequence tracking.
+        """
+        now = time.monotonic() if now is None else now
+        self.heartbeats_received += 1
+        self.last_heartbeat_state = state
+        self.records_reported = records_sent
+        self.last_arrival = now
+        self.sender_stopped = state == HEARTBEAT_STOPPED
+        last_sent = (next_sequence - 1) & 0xFFFFFFFF
+        if self.latest_sequence is None:
+            self.latest_sequence = last_sent  # baseline; data before it is unknown
+            return 0
+        if state == HEARTBEAT_START and last_sent != self.latest_sequence:
+            self.sender_restarts += 1
+            self.latest_sequence = last_sent
+            self._seen.clear()
+            self._seen_order.clear()
+            return 0
+        distance = (last_sent - self.latest_sequence) & 0xFFFFFFFF
+        if 0 < distance < 0x80000000:
+            self.packets_lost += distance
+            self.latest_sequence = last_sent
+            return distance
+        return 0
 
     def rates(self, now: float | None = None) -> tuple[float, float]:
         now = time.monotonic() if now is None else now

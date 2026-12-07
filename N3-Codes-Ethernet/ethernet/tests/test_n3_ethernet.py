@@ -10,7 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "multi_fpga_receiver"))
 from src.n3_records import decode_records
-from src.packet import PacketError, decode_packet, encode_packet
+from src.packet import (HEARTBEAT_STOPPED, PACKET_TYPE_HEARTBEAT, PacketError, decode_heartbeat, decode_packet,
+                        encode_heartbeat, encode_packet)
 from src.receiver import Receiver
 
 
@@ -46,9 +47,14 @@ class N3EthernetTests(unittest.TestCase):
                     "--sequence", str(0xfffffffe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE))
             received = {i: {} for i in range(1, 13)}
             try:
-                for _ in range(36):
+                data_packets = 0
+                while data_packets < 36:
                     data, address = sock.recvfrom(65535)
                     packet = decode_packet(data)
+                    if packet.packet_type == PACKET_TYPE_HEARTBEAT:
+                        self.assertTrue(receiver.process_datagram(data, address))
+                        continue
+                    data_packets += 1
                     self.assertEqual(packet.packet_type, 2)
                     records = decode_records(packet.payload)
                     self.assertEqual(packet.timestamp, records[0].timestamp)
@@ -57,9 +63,20 @@ class N3EthernetTests(unittest.TestCase):
                 for job in jobs:
                     out, err = job.communicate(timeout=3)
                     self.assertEqual(job.returncode, 0, (out, err))
+                    self.assertIn(b"heartbeats=4", out)  # start + three stopped copies
+                sock.settimeout(0.5)
+                try:  # drain the remaining end-of-stream heartbeats
+                    while True:
+                        data, address = sock.recvfrom(65535)
+                        self.assertEqual(decode_packet(data).packet_type, PACKET_TYPE_HEARTBEAT)
+                        self.assertTrue(receiver.process_datagram(data, address))
+                except socket.timeout:
+                    pass
                 for board, state in receiver.router.states.items():
                     self.assertEqual(state.packets_received, 3)
                     self.assertEqual(state.packets_lost, 0)
+                    self.assertEqual(state.last_heartbeat_state, HEARTBEAT_STOPPED)
+                    self.assertEqual(state.records_reported, 101)
                     self.assertEqual(b"".join(received[board][seq] for seq in (0xfffffffe, 0xffffffff, 0)), expected[board])
             finally:
                 receiver.logger.close()
@@ -76,7 +93,8 @@ class N3EthernetTests(unittest.TestCase):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.bind(("127.0.0.1", 0)); sock.settimeout(3)
             subprocess.run([str(ROOT / "build/n3_udp_sender"), "--id", "7", "--dest", "127.0.0.1",
-                            "--port", str(sock.getsockname()[1]), "--input", str(source)], check=True, capture_output=True)
+                            "--port", str(sock.getsockname()[1]), "--input", str(source), "--heartbeat-ms", "0"],
+                           check=True, capture_output=True)
             packet = decode_packet(sock.recv(65535))
         records = decode_records(packet.payload)
         self.assertEqual(len(records), 5)
@@ -102,6 +120,29 @@ class N3EthernetTests(unittest.TestCase):
                     decode_records(bytes(29))
             finally:
                 receiver.logger.close()
+
+    def test_heartbeat_reveals_tail_loss_and_is_logged_separately(self):
+        with tempfile.TemporaryDirectory() as temp:
+            receiver = self.receiver(temp)
+            try:
+                record = struct.pack("!Q", 5) + bytes(20)
+                self.assertTrue(receiver.process_datagram(encode_packet(3, 0, 5, record, packet_type=2), ("127.0.0.1", 1)))
+                # Sender reports it sent sequences 0..2, so 1 and 2 were lost after the last received packet.
+                self.assertTrue(receiver.process_datagram(encode_heartbeat(3, 3, HEARTBEAT_STOPPED, 3), ("127.0.0.1", 1)))
+                state = receiver.router.states[3]
+                self.assertEqual((state.packets_received, state.packets_lost, state.sender_stopped), (1, 2, True))
+                bad = encode_packet(3, 3, 0, bytes(5), packet_type=PACKET_TYPE_HEARTBEAT)
+                self.assertFalse(receiver.process_datagram(bad, ("127.0.0.1", 1)))
+                with self.assertRaises(PacketError):
+                    decode_heartbeat(bytes(5))
+            finally:
+                receiver.logger.close()
+            logs = Path(temp) / "logs"
+            self.assertEqual((logs / "fpga_03.bin").read_bytes(), record)  # heartbeat bytes never enter data logs
+            self.assertEqual(len((logs / "fpga_03_metadata.csv").read_text().splitlines()), 2)
+            rows = (logs / "fpga_03_heartbeats.csv").read_text().splitlines()
+            self.assertEqual(rows[1].split(",")[2:5], ["3", "stopped", "3"])
+            self.assertEqual(rows[1].split(",")[-1], "2")
 
     def test_truncated_replay_and_invalid_board_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

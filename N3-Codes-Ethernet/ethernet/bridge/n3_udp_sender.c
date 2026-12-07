@@ -52,12 +52,30 @@ static uint64_t timestamp(const uint8_t *record) {
 }
 static void usage(const char *name) {
     fprintf(stderr, "Usage: %s --id 1..12 --dest IPv4 [--port 5000] "
-            "[--batch 1..50] [--sequence 0] (--uio /dev/uioN | --input records.bin)\n", name);
+            "[--batch 1..50] [--sequence 0] [--heartbeat-ms 1000 (0 = off)] "
+            "(--uio /dev/uioN | --input records.bin)\n", name);
+}
+static uint64_t monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+}
+/* Heartbeats are best effort: a failed send is reported but never stops acquisition. */
+static int send_heartbeat(int sock, const struct sockaddr_in *address, const struct fpga_udp_identity *identity,
+                          uint8_t state, uint64_t records) {
+    uint8_t packet[FPGA_UDP_HEADER_SIZE + FPGA_UDP_HEARTBEAT_PAYLOAD_SIZE];
+    size_t length = fpga_udp_build_heartbeat(identity, state, records, 0, packet, sizeof packet);
+    if (!length) return 0;
+    if (sendto(sock, packet, length, 0, (const struct sockaddr *)address, sizeof *address) != (ssize_t)length) {
+        perror("sendto heartbeat");
+        return 0;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv) {
     const char *dest = NULL, *uio = NULL, *input = NULL;
-    unsigned long id = 0, port = 5000, batch = 50, sequence = 0;
+    unsigned long id = 0, port = 5000, batch = 50, sequence = 0, heartbeat_ms = 1000;
     for (int i = 1; i < argc; ++i) {
         const char *option = argv[i];
         if (i + 1 == argc) { usage(argv[0]); return 2; }
@@ -67,12 +85,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(option, "--port")) port = number(value);
         else if (!strcmp(option, "--batch")) batch = number(value);
         else if (!strcmp(option, "--sequence")) sequence = number(value);
+        else if (!strcmp(option, "--heartbeat-ms")) heartbeat_ms = number(value);
         else if (!strcmp(option, "--uio")) uio = value;
         else if (!strcmp(option, "--input")) input = value;
         else { usage(argv[0]); return 2; }
     }
     if (!dest || id < 1 || id > 12 || port < 1 || port > 65535 || batch < 1 || batch > 50
-        || sequence > UINT32_MAX || (!uio == !input)) { usage(argv[0]); return 2; }
+        || sequence > UINT32_MAX || heartbeat_ms > 60000 || (!uio == !input)) { usage(argv[0]); return 2; }
     int result = 1, sock = -1, fd = -1;
     FILE *file = NULL;
     void *mapping = MAP_FAILED;
@@ -127,9 +146,14 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal); signal(SIGTERM, on_signal);
     struct fpga_udp_identity identity = { (uint8_t)id, N3_PACKET_TYPE, (uint32_t)sequence };
     uint8_t payload[1400], packet[FPGA_UDP_HEADER_SIZE + 1400];
-    uint64_t packets = 0, records = 0;
+    uint64_t packets = 0, records = 0, heartbeats = 0, last_heartbeat = monotonic_ms();
     int eof = 0;
+    if (heartbeat_ms) heartbeats += send_heartbeat(sock, &address, &identity, FPGA_UDP_HEARTBEAT_START, 0);
     while (!stop && !eof) {
+        if (heartbeat_ms && monotonic_ms() - last_heartbeat >= heartbeat_ms) {
+            heartbeats += send_heartbeat(sock, &address, &identity, FPGA_UDP_HEARTBEAT_RUNNING, records);
+            last_heartbeat = monotonic_ms();
+        }
         unsigned count = 0;
         while (!stop && count < batch) {
             uint8_t *out = payload + count * N3_RECORD_BYTES;
@@ -168,8 +192,16 @@ int main(int argc, char **argv) {
         }
         ++packets; records += count;
     }
-    fprintf(stdout, "fpga=%lu packets=%" PRIu64 " records=%" PRIu64 " next_sequence=%" PRIu32 "\n",
-            id, packets, records, identity.next_sequence);
+    if (heartbeat_ms) {
+        /* Several spaced copies so the end-of-stream marker survives a congested link
+         * and lets the receiver count lost packets after the last one it saw. */
+        for (unsigned copy = 0; copy < 3; ++copy) {
+            if (copy) { struct timespec gap = {0, 50000000}; nanosleep(&gap, NULL); }
+            heartbeats += send_heartbeat(sock, &address, &identity, FPGA_UDP_HEARTBEAT_STOPPED, records);
+        }
+    }
+    fprintf(stdout, "fpga=%lu packets=%" PRIu64 " records=%" PRIu64 " next_sequence=%" PRIu32
+            " heartbeats=%" PRIu64 "\n", id, packets, records, identity.next_sequence, heartbeats);
     result = 0;
 cleanup:
     if (regs) {

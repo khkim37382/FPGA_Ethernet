@@ -11,14 +11,32 @@ DE10-Lite and DE10-Nano are different boards and are not drop-in substitutes.
 
 | Stage | What it proves | Current status |
 |---|---|---|
-| A: existing SD + Windows receiver + board replay | Linux boot, SSH, ARM sender, Ethernet, capture and decode | Same path passed from macOS; Windows steps below are not yet physically tested |
+| A: existing SD + Windows receiver + board replay | Linux boot, SSH, ARM sender, Ethernet, capture and decode | Passed from macOS (2026-11-16) and from Windows x64 (2026-12-07, UDP 5005, stock Terasic SD; see docs/SETUP_LESSONS.md) |
 | B: Quartus generation, compilation and programming | A newly built `N3_Ethernet` FPGA image | Workflow prepared; actual Quartus build/timing still outstanding |
+| A+: several boards through a switch | Per-board IDs/addresses, simultaneous streams, per-board loss accounting with heartbeats | Passed with 2 boards on Windows (2026-12-07), section 5.5 |
 | C: matching HPS boot/UIO + real N3 daughtercard | Live FPGA/DUT acquisition | Requires target-matched boot integration and physical validation; no ready-made custom SD image is supplied |
 
 Start with **Stage A**. You do not need Quartus, USB-Blaster or the daughtercard
 for the simulated Ethernet replay. Moving the board from Mac to Windows does
 not require erasing its working SD card. The board continues running ARM Linux;
 Windows runs the receiver, SSH client and FPGA build tools.
+
+### Start here: the verified path
+
+Every board still sends **simulated** records from its Linux CPU. Real N3 data
+over Ethernet needs Stages B and C. Do these in order:
+
+1. Install Git, Python 3.10+ and the OpenSSH client (section 1), then clone the
+   repository (section 2).
+2. Configure the wired adapter as 192.168.50.1/24 and add the UDP 5005
+   firewall rule (section 3).
+3. Connect **one** board directly and find out which SD card it has (section
+   4.0). The stock card needs no key; a key-only card needs sections 4.1–4.3.
+4. Run the single-board replay test (sections 5.1–5.4).
+5. For more boards: copy the working card onto one card per board (section
+   11.1), give each board its ID and address on a direct cable (section 5.5),
+   then connect them all to the switch and use `tools\n3_boards.py`
+   `status`, `start` and `stop` (section 5.5).
 
 Contents: [prerequisites](#1-hardware-and-windows-tools),
 [network](#3-configure-the-direct-ethernet-link),
@@ -28,7 +46,7 @@ Contents: [prerequisites](#1-hardware-and-windows-tools),
 [programming](#7-program-the-fpga-through-usb-blaster),
 [live acquisition](#8-stage-c--matching-hps-boot-and-uio-integration),
 [troubleshooting](#10-troubleshooting),
-[new SD/UART recovery](#11-optional-new-sd-card-or-uart-recovery).
+[SD cards: copy, new image, UART recovery](#11-sd-cards-copy-a-working-card-new-image-or-uart-recovery).
 
 ## 1. Hardware and Windows tools
 
@@ -37,6 +55,11 @@ cable, and a Windows wired NIC or USB-to-Ethernet adapter. For FPGA programming,
 add a USB data cable to the **USB-Blaster** port. The separate **UART TO USB
 Mini-B** port is an optional Linux console, useful for recovery. Neither USB
 connection replaces the board power supply.
+
+For several boards, also have an Ethernet switch with a port for each board plus
+one for this computer, one microSD card per board (at least as large as the
+working card), and an SD card reader (built in, or USB). A 100 Mbit/s switch is
+enough for real N3 data rates; it only limits flat-out stress tests.
 
 Prefer a supported **Windows x64** machine for Quartus 23.1. Check your system:
 
@@ -124,7 +147,24 @@ same host IP on Windows.
 |---|---|---|
 | Windows acquisition NIC | `192.168.50.1` | `/24` (255.255.255.0) |
 | Prepared DE10 `eth0` | `192.168.50.2` | `/24` |
-| Receiver | UDP `5000` | board ID `1` |
+| Receiver | UDP `5005` | board ID `1` |
+
+**Why 5005 on Windows:** the project default is UDP 5000, but National
+Instruments software commonly holds it on Windows (NI Domain Service,
+`nidmsrv`, on 5000; NI Time Synchronization, `lktsrv`, on 5001). The receiver
+then fails with `PermissionError: [WinError 10013]`. This guide therefore uses
+UDP 5005 and `config/direct_link_192_168_50_udp5005.json`. Check before
+starting; no output means the port is free:
+
+```powershell
+Get-NetUDPEndpoint -LocalPort 5005 -ErrorAction SilentlyContinue
+Get-NetUDPEndpoint -LocalPort 5000 -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-Process -Id $_.OwningProcess }
+```
+
+If 5005 is also taken, pick another free port and change the firewall rule,
+the receiver config `udp_port`, and the sender `--port` together. Do not stop
+NI or other services just to free 5000.
 
 A direct cable supplies no DHCP server. Keep your Internet connection on Wi-Fi
 or another NIC. No gateway/DNS is needed for this isolated board link. If an
@@ -161,6 +201,23 @@ if (-not (Get-NetIPAddress -InterfaceIndex $IfIndex -AddressFamily IPv4 |
 Get-NetIPAddress -InterfaceIndex $IfIndex -AddressFamily IPv4
 ```
 
+`New-NetIPAddress` fails with **"The object already exists"** if
+192.168.50.1 is still assigned to a *different* adapter, for example the
+onboard port used for an earlier setup while the board is now on a USB
+adapter. Windows will not hold the same address on two adapters. Find it with
+`Get-NetIPAddress -IPAddress 192.168.50.1`. If that other adapter is
+**Disconnected** and was only used for the board, save its settings and move
+the address:
+
+```powershell
+$OldIf = (Get-NetIPAddress -IPAddress 192.168.50.1).InterfaceIndex
+Get-NetAdapter -InterfaceIndex $OldIf | Format-Table Name, Status
+Get-NetIPAddress -InterfaceIndex $OldIf | Format-List * |
+    Out-File (Join-Path ([Environment]::GetFolderPath('Desktop')) 'de10-old-adapter-before.txt')
+Remove-NetIPAddress -InterfaceIndex $OldIf -IPAddress 192.168.50.1 -Confirm
+New-NetIPAddress -InterfaceIndex $IfIndex -IPAddress 192.168.50.1 -PrefixLength 24
+```
+
 If this adapter already had another static address or a default route, review
 and restore/reconfigure those settings deliberately; do not delete settings
 from unrelated interfaces. See Microsoft's
@@ -170,13 +227,13 @@ reference for the networking commands.
 
 Allow the receiver's UDP traffic only on this direct link. The rule uses `Any`
 profile because an isolated wired connection may be classified as Public, but
-is restricted by interface, local address, remote board address and port:
+is restricted by interface, local address, the board address range (.2-.13, boards 1-12) and port:
 
 ```powershell
-if (-not (Get-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5000' -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5000' -Direction Inbound `
-        -Action Allow -Protocol UDP -LocalPort 5000 -LocalAddress 192.168.50.1 `
-        -RemoteAddress 192.168.50.2 -InterfaceAlias $Nic.Name -Profile Any
+if (-not (Get-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5005' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5005' -Direction Inbound `
+        -Action Allow -Protocol UDP -LocalPort 5005 -LocalAddress 192.168.50.1 `
+        -RemoteAddress 192.168.50.2-192.168.50.13 -InterfaceAlias $Nic.Name -Profile Any
 }
 ```
 
@@ -198,9 +255,37 @@ use [troubleshooting](#10-troubleshooting) or the UART recovery section.
 
 ## 4. Authorize this Windows computer for SSH
 
-The current SD card allows **key-based root SSH**, not password login. Your
-Mac key is not in GitHub. A new Windows key must be authorized on the board.
-Do this before relying exclusively on the new computer.
+### 4.0 Which card is in the board?
+
+Two kinds of working card exist. Check with the board connected directly:
+
+**Windows — normal PowerShell:**
+
+```powershell
+ssh -o BatchMode=yes -o ConnectTimeout=15 root@192.168.50.2 'uname -a; ls /home/root/n3-tools'
+```
+
+The first connection asks you to accept the board's host key; with
+`BatchMode` it refuses instead, so run it once without `-o BatchMode=yes` and
+answer `yes` if the command reports a host-key problem.
+
+- **It prints `Linux socfpga ...`: stock card (the cards in use since
+  2026-12-07).** The stock Terasic Angstrom image (kernel `4.5.0-00200-g1ec9f95`)
+  with `eth0` fixed at 192.168.50.2 lets `root` log in with **no password and no
+  key**. **Skip sections 4.1–4.3** and go to section 5. The commands below that
+  use `-i $Key` still work; ssh only warns that the key file doesn't exist.
+  Keep such boards on the isolated board network: passwordless root must never
+  reach a shared network. All copies of one card also share one SSH host key.
+- **It says `Permission denied (publickey)`: key-only card** (the card prepared
+  on the Mac in 2026-11). Do sections 4.1–4.3 to authorize this computer's key.
+- **No answer:** see section 3's checks and [troubleshooting](#10-troubleshooting).
+
+Either card is only Linux plus the sender: neither holds the N3 FPGA design, so
+live acquisition (section 8) still needs Stages B and C.
+
+The rest of this section is for the **key-only card**. Your Mac key is not in
+GitHub, so a new Windows key must be authorized on the board before you rely on
+this computer alone.
 
 ### 4.1 Generate the Windows client key
 
@@ -256,7 +341,7 @@ ssh-keygen -lf "$HOME/ISDE/de10-sd-prep/ssh/known_hosts"
 
 Keep that fingerprint for the Windows first-connection check. If the old Mac
 cannot connect, use UART and append the same public key from its Linux console
-instead; see [section 11](#11-optional-new-sd-card-or-uart-recovery). Generating a
+instead; see [section 11.3](#113-find-and-open-uart). Generating a
 new key on Windows alone does not authorize it on the board.
 
 ### 4.3 Connect from Windows
@@ -302,7 +387,7 @@ $Key = Join-Path $env:USERPROFILE '.ssh\de10_n3'
 Set-Location $Repo
 py -3 tools\replay_fixture.py create N3-Codes-Ethernet\ethernet\build\windows\SIMULATED_records.bin
 ssh -i $Key -o IdentitiesOnly=yes root@192.168.50.2 'mkdir -p /home/root/n3-tools'
-scp -i $Key N3-Codes-Ethernet\ethernet\build\windows\SIMULATED_records.bin root@192.168.50.2:/home/root/n3-tools/
+scp -O -i $Key N3-Codes-Ethernet\ethernet\build\windows\SIMULATED_records.bin root@192.168.50.2:/home/root/n3-tools/
 ```
 
 The helper creates five synthetic SR-counter records, indices 0..4, counts
@@ -324,15 +409,18 @@ If the sender is absent, copy the repository's **ARM** binary, not a Mac/Windows
 host executable:
 
 ```powershell
-scp -i $Key N3-Codes-Ethernet\ethernet\build\arm-linux\n3_udp_sender root@192.168.50.2:/home/root/n3-tools/
+scp -O -i $Key N3-Codes-Ethernet\ethernet\build\arm-linux\n3_udp_sender root@192.168.50.2:/home/root/n3-tools/
 ssh -i $Key -o IdentitiesOnly=yes root@192.168.50.2 'chmod 755 /home/root/n3-tools/n3_udp_sender'
 ```
 
-That tracked prebuilt binary has separate provenance in
-`N3-Codes-Ethernet/ethernet/build/arm-linux/BUILD.json`; it was not the fresh
-binary used in the earlier physical run. The replay test below validates the
-binary actually installed. Do not replace the existing working sender merely
-to make its hash match a different build.
+That tracked binary has its provenance in
+`N3-Codes-Ethernet/ethernet/build/arm-linux/BUILD.json`. Since 2026-12-07 it
+is the heartbeat-capable sender, built natively on a board running the stock
+Terasic image and dynamically linked against that image's glibc. It needs that
+image (or a copy of it); for another board OS, rebuild with `make arm`. The
+replay test below validates the binary actually installed. An older sender
+without `heartbeats=` in its summary still works, but the receiver then can't
+detect losses at the end of a stream.
 
 ### 5.2 Start the receiver in PowerShell window A
 
@@ -343,10 +431,10 @@ it does not create a new sequence session automatically.
 $Repo = 'C:\FPGA\FPGA_Ethernet'
 Set-Location "$Repo\N3-Codes-Ethernet\ethernet\multi_fpga_receiver"
 if (Test-Path ..\logs\windows_run_001) { throw 'Use a new run name: this log directory already exists.' }
-py -3 receiver.py --config config/direct_link_192_168_50.json --log-dir ../logs/windows_run_001
+py -3 receiver.py --config config/direct_link_192_168_50_udp5005.json --log-dir ../logs/windows_run_001
 ```
 
-The config binds to Windows `192.168.50.1:5000` and expects board 1 at
+The config binds to Windows `192.168.50.1:5005` and expects board 1 at
 `192.168.50.2`. Unconnected boards 2..12 appearing OFFLINE is normal. Do not
 use the default 192.168.1.x config for this direct-link test. If the dashboard
 looks wrong in an older console, add `--quiet`; logging still works. The
@@ -356,12 +444,15 @@ looks wrong in an older console, add `--quiet`; logging still works. The
 
 ```powershell
 $Key = Join-Path $env:USERPROFILE '.ssh\de10_n3'
-ssh -i $Key -o IdentitiesOnly=yes root@192.168.50.2 '/home/root/n3-tools/n3_udp_sender --input /home/root/n3-tools/SIMULATED_records.bin --id 1 --dest 192.168.50.1 --port 5000 --batch 50'
+ssh -i $Key -o IdentitiesOnly=yes root@192.168.50.2 '/home/root/n3-tools/n3_udp_sender --input /home/root/n3-tools/SIMULATED_records.bin --id 1 --dest 192.168.50.1 --port 5005 --batch 50'
 ```
 
-Expected sender summary: `fpga=1 packets=1 records=5 next_sequence=1`.
-Window A should show board 1 receiving one packet. After two seconds it may
-show OFFLINE again because this is a one-shot replay, not a continuous stream.
+Expected sender summary: `fpga=1 packets=1 records=5 next_sequence=1 heartbeats=4`
+(one start heartbeat plus three stopped copies). Window A should show board 1
+receiving one packet, then STOPPED once the stopped heartbeat arrives. At exit
+the receiver logs a per-board line such as `FPGA 1: received=1 lost=0 ...
+heartbeats=4 last_heartbeat=stopped`. Heartbeats are written to
+`fpga_01_heartbeats.csv`, never into the data `.bin` or `_metadata.csv`.
 Stop the receiver with **Ctrl+C** after that packet arrives so logs are flushed.
 
 ### 5.4 Verify and decode on Windows
@@ -384,6 +475,58 @@ smoke test only, not sustained throughput or loss performance.
 
 For another run, restart the receiver in `windows_run_002` and update all
 verification paths. Each new sender process starts packet sequence at zero.
+
+### 5.5 Several boards through a switch
+
+`tools\n3_boards.py` runs every board from this computer. It reads board IDs
+and addresses from the receiver config (ID N ↔ `192.168.50.(N+1)`), so the
+boards, the receiver and the tool always agree.
+
+**Add a board.** Each board needs its own SD card: copy a working card onto it
+(section 11.1), put it in the new board, and connect **only that board**
+straight to this computer. Every fresh copy answers at 192.168.50.2, so do one
+board at a time, and take board 1 (also .2) off the network while you do it.
+
+```powershell
+Set-Location C:\FPGA\FPGA_Ethernet
+py -3 tools\n3_boards.py provision --id 3
+```
+
+This stores ID 3 on the card, sets its address to 192.168.50.4, installs the
+repository's sender if it differs, reboots, and verifies that the board answers
+only at its new address. It refuses if another board already holds that
+address. For board 1, which keeps 192.168.50.2, `provision --id 1` only stores
+the ID. Then move the board to the switch.
+
+**Check, start and stop all boards.** Start the receiver first (section 5.2),
+then in a second window:
+
+```powershell
+py -3 tools\n3_boards.py status
+py -3 tools\n3_boards.py start --input /home/root/n3-tools/SIMULATED_records.bin
+py -3 tools\n3_boards.py stop
+```
+
+- `status` lists each board's stored ID, address, whether a sender is running,
+  and flags anything that does not match (wrong ID, extra address, different
+  sender build).
+- `start` launches the sender on every board that answers, all at once, with
+  the destination and port from the config. It refuses a board whose stored ID
+  doesn't match its address, or that already has a sender running. Use
+  `--boards 1,3` for a subset; after Stage C, use `--uio /dev/uioN` instead of
+  `--input`.
+- `stop` stops each sender cleanly (it sends its `stopped` heartbeats) and
+  prints its summary. Stop the senders before the receiver, so the receiver
+  sees the end of each stream.
+- Key-only cards: add `--key $Key` before the command, e.g.
+  `py -3 tools\n3_boards.py --key $Key status`.
+
+The tool disables SSH host-key checking for the board addresses, because all
+copies of a card share one host key. Use it only on the isolated board network.
+
+At exit the receiver prints one line per board. Check that `received + lost`
+equals the `packets=` count each sender reported, and that `last_heartbeat` is
+`stopped`.
 
 ## 6. Stage B — install and build with Quartus
 
@@ -667,17 +810,19 @@ listed in section 6 before using other variants.
 
 ```powershell
 Set-Location C:\FPGA\FPGA_Ethernet\N3-Codes-Ethernet\ethernet\multi_fpga_receiver
-py -3 receiver.py --config config/direct_link_192_168_50.json --log-dir ../logs/live_001
+py -3 receiver.py --config config/direct_link_192_168_50_udp5005.json --log-dir ../logs/live_001
 ```
 
 **DE10 Linux SSH window — replace the example with the verified UIO node:**
 
 ```sh
 N3_UIO=/dev/uio0
-/home/root/n3-tools/n3_udp_sender --uio "$N3_UIO" --id 1 --dest 192.168.50.1 --port 5000 --batch 50
+/home/root/n3-tools/n3_udp_sender --uio "$N3_UIO" --id 1 --dest 192.168.50.1 --port 5005 --batch 50
 ```
 
 `/dev/uio0` above is an example, not an instruction to assume the first node.
+For several boards, once each has its verified UIO node, use
+`py -3 tools\n3_boards.py start --uio /dev/uioN` and `stop` instead (section 5.5).
 Use one sender per component. Ctrl+C stops it, disables acceptance, and prints
 accepted/consumed/stall/queued counters. Queued data may remain; stopping does
 not guarantee the FIFO drained. Do not reset/reprogram the FPGA while a sender
@@ -709,15 +854,20 @@ update receiver/source checks consistently before scaling up.
 | Symptom | Check / action |
 |---|---|
 | No link/adapter | Verify board power, RJ45 cable, adapter driver, and `Get-NetAdapter`. Link LEDs or 1 Gbit/s only establish physical carrier. |
-| Link works, no ping | Check Windows is 192.168.50.1/24 and board uses the provisioned SD/IP. A stock unconfigured SD needs section 11. Check subnet conflicts and duplicate IPs. |
+| Link works, no ping | Check Windows is 192.168.50.1/24 and board uses the provisioned SD/IP. A fresh Terasic download has no static address: copy a working card instead (section 11.1). Check subnet conflicts and duplicate IPs. |
 | TCP 22 fails | Linux/SSH may not have booted, or addressing differs. Inspect through UART if available; do not keep guessing passwords. |
 | SSH greeting timeout | Retry with `-o ConnectTimeout=30` after first boot. Key generation can delay SSH startup; this is distinct from bad authentication. |
 | `Permission denied (publickey)` | The Windows public key was not appended, the wrong private key was selected, or root ownership/modes differ. Return to section 4. |
 | Host-key changed warning | Verify which board/image is connected and its fingerprint using the trusted Mac/UART. Only after verification, remove the stale entry with `ssh-keygen -R 192.168.50.2`, then reconnect. |
 | `scp` reports an SFTP subsystem problem | Inspect the board's configured SFTP server. With a client that supports it, `scp -O ...` requests legacy SCP; do not change the SSH authentication policy just for copying. |
+| `New-NetIPAddress`: "The object already exists" | 192.168.50.1 is still on another adapter (for example an unplugged onboard port). Move it as shown in section 3. |
+| A second board sends but nothing arrives | The firewall rule must allow the whole board range `192.168.50.2-192.168.50.13`, not just board 1 (section 3). |
+| A board answers at both its old and new address | The stock image's network service keeps the old address until reboot. `provision` reboots for you; otherwise reboot the board. |
+| `provision` refuses: address already answers | Another board already has that ID's address, or board 1 (.2) is still connected while provisioning. Connect only the new board. |
+| `start` refuses a board | Its stored ID doesn't match its address (run `provision --id N` on a direct cable), or a sender is already running (`stop` first). |
 | Receiver cannot bind address | The selected Windows NIC does not own 192.168.50.1. Check `Get-NetIPAddress`; use native Windows Python, not an unverified WSL network. |
-| UDP port busy | `Get-NetUDPEndpoint -LocalPort 5000` identifies the owner. Stop your previous receiver normally; do not kill an unknown process blindly. |
-| SSH works, receiver gets nothing | Start receiver first, confirm `--dest 192.168.50.1`, port 5000, correct config and the scoped firewall rule. An SSH connection alone does not verify inbound UDP. |
+| UDP port busy / `WinError 10013` | `Get-NetUDPEndpoint -LocalPort 5005` (or the port you chose) and `Get-Process -Id <OwningProcess>` identify the owner. NI services commonly hold 5000/5001, which is why this guide uses 5005. Stop your own previous receiver normally; do not kill an unknown process or service blindly; choose another free port instead. |
+| SSH works, receiver gets nothing | Start receiver first, confirm `--dest 192.168.50.1`, port 5005 (matching the receiver config), correct config and the scoped firewall rule. An SSH connection alone does not verify inbound UDP. |
 | Zero-byte binary log while running | Stop receiver cleanly with Ctrl+C so buffered files flush, then inspect. |
 | Replay verify fails on second attempt | Each sender restarts at sequence zero. Start a new receiver/log session, transfer the exact generated fixture, and send once. |
 | Source-IP warning | Use the direct-link config; board 1 must source from 192.168.50.2 for this recipe. |
@@ -735,7 +885,7 @@ Get-NetAdapter -Physical | Format-Table ifIndex, Name, Status, LinkSpeed
 Get-NetIPAddress -AddressFamily IPv4
 Get-NetNeighbor -AddressFamily IPv4 | Where-Object IPAddress -eq '192.168.50.2'
 Test-NetConnection 192.168.50.2 -Port 22
-Get-NetUDPEndpoint -LocalPort 5000 -ErrorAction SilentlyContinue
+Get-NetUDPEndpoint -LocalPort 5005 -ErrorAction SilentlyContinue
 ```
 
 For a Quartus failure, save the command/version, `build/quartus/step_*.log`,
@@ -743,13 +893,69 @@ For a Quartus failure, save the command/version, `build/quartus/step_*.log`,
 keys, SD backups or passwords when sharing logs. This is enough to investigate
 without Codex installed on the Windows machine.
 
-## 11. Optional new SD card or UART recovery
+## 11. SD cards: copy a working card, new image, or UART recovery
 
-**Skip this for the already-prepared working SD card.** The Mac's raw-device
-scripts contained this session's disk identity and paths; they are not Windows
-setup tools and are not included as reusable flash scripts.
+### 11.1 Copy a working card to more cards (verified on Windows, 2026-12-07)
 
-### 11.1 If a replacement SD image is actually needed
+This is how to give every board the same working Linux: save one working card
+to an image file once, then write that image to each new card.
+`tools\sd_card.py` reads and writes the card directly and checks everything
+it writes. It only touches USB/SD card-reader disks, never the system disk, and
+copies only the card's partitions (about 1.6 GB of a 4 GB card; about 0.6 GB
+compressed).
+
+**Writing erases the card.** Back up anything on a card before writing to it
+(`read` makes that backup). Every card in one USB reader reports the reader's
+serial number, so identify cards by size and partitions, as the tool shows.
+Keep images outside the repository (they are git-ignored); the examples use
+`C:\FPGA\sd_backups`, which needs about 1 GB free per image.
+
+1. **Power the working board off** and put its card in the reader. In a
+   **normal PowerShell**, find its disk number:
+
+   ```powershell
+   Set-Location C:\FPGA\FPGA_Ethernet
+   py -3 tools\sd_card.py list
+   ```
+
+   A working Linux card shows a ~1 MiB preloader partition, a ~500 MiB FAT32
+   partition and a ~1024 MiB Linux partition.
+
+2. **Save it** (Administrator PowerShell; replace `2` with the disk number
+   from step 1):
+
+   ```powershell
+   Set-Location C:\FPGA\FPGA_Ethernet
+   New-Item -ItemType Directory -Force C:\FPGA\sd_backups | Out-Null
+   py -3 tools\sd_card.py read --disk 2 --out C:\FPGA\sd_backups\de10_linux.img.gz
+   ```
+
+   This only reads the card. It writes the image plus a `.json` file with its
+   size and SHA-256. Put the card back in its board afterwards.
+
+3. **Back up, then write each new card.** Put the new card in the reader, run
+   `list` again, and check the disk number, size and partitions. If the card
+   holds anything you might want, save it first with `read --out` and a new
+   name. Then, in **Administrator PowerShell**:
+
+   ```powershell
+   py -3 tools\sd_card.py write --disk 2 --image C:\FPGA\sd_backups\de10_linux.img.gz
+   ```
+
+   The tool shows the disk and asks you to type its number before erasing. It
+   then writes, reads the whole copy back, rewrites any block that differs, and
+   prints `VERIFIED` only when the card matches the image exactly. Eject the
+   card (Explorer → Eject) before removing it.
+
+4. Put the new card in its board and give it its own ID and address (section 5.5,
+   `provision`).
+
+The first boot of a copy may print an ext4 "recovery complete" message; that is
+normal when the image came from a card that was not shut down cleanly.
+
+### 11.2 Start from Terasic's stock image instead
+
+Only needed when no working card exists.
 
 Inventory removable media in **Windows PowerShell**:
 
@@ -793,7 +999,7 @@ UART or an authorized Linux/offline provisioning workflow before expecting
 Ethernet-only access. Windows Explorer cannot edit the Linux root partition.
 Do not erase a working card just because the laptop OS changed.
 
-### 11.2 Find and open UART
+### 11.3 Find and open UART
 
 Connect the board's **UART TO USB Mini-B** port using a USB data cable, with
 board power connected. This port uses the onboard FTDI bridge. On Windows:
@@ -813,7 +1019,7 @@ Serial connection, the actual COM number, **115200 baud, 8 data bits, no parity,
 necessary. For this stock Terasic image, console username is `root` and no
 password is required. This console policy is different from key-only SSH.
 
-### 11.3 Provision networking and the Windows public key from UART
+### 11.4 Provision networking and the Windows public key from UART
 
 The commands below target the **stock Terasic console BSP with systemd**, not
 an arbitrary Linux image. First confirm `uname -a`, interface `eth0`, and
@@ -949,7 +1155,7 @@ $IfIndex = [int](Read-Host 'Enter the dedicated DE10 adapter ifIndex to restore'
 Get-NetIPAddress -InterfaceIndex $IfIndex -IPAddress 192.168.50.1 -ErrorAction SilentlyContinue |
     Remove-NetIPAddress -Confirm
 Set-NetIPInterface -InterfaceIndex $IfIndex -AddressFamily IPv4 -Dhcp Enabled
-Get-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5000' -ErrorAction SilentlyContinue |
+Get-NetFirewallRule -DisplayName 'N3 DE10 direct UDP 5005' -ErrorAction SilentlyContinue |
     Remove-NetFirewallRule
 ```
 

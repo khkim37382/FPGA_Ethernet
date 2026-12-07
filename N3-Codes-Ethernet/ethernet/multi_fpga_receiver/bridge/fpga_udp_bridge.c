@@ -42,3 +42,15 @@ size_t fpga_udp_build_packet(struct fpga_udp_identity *identity, uint64_t timest
     put_u32_be(output + 22, crc);
     return packet_length;
 }
+
+size_t fpga_udp_build_heartbeat(const struct fpga_udp_identity *identity,
+                                uint8_t state, uint64_t records_sent, uint64_t timestamp,
+                                uint8_t *output, size_t output_capacity) {
+    if (!identity || state < FPGA_UDP_HEARTBEAT_START || state > FPGA_UDP_HEARTBEAT_STOPPED) return 0;
+    struct fpga_udp_identity copy = *identity; /* building advances the copy, not the stream */
+    copy.packet_type = FPGA_UDP_PACKET_TYPE_HEARTBEAT;
+    uint8_t payload[FPGA_UDP_HEARTBEAT_PAYLOAD_SIZE] = { state, 0, 0, 0 };
+    put_u64_be(payload + 4, records_sent);
+    return fpga_udp_build_packet(&copy, timestamp, payload, FPGA_UDP_HEARTBEAT_PAYLOAD_SIZE,
+                                 output, output_capacity);
+}

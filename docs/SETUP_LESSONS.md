@@ -47,6 +47,22 @@ bounded first-boot troubleshooting. The [portable evidence report](evidence/de10
 contains the observed smoke-test counts and binary hashes without machine paths
 or SSH credentials.
 
+## Windows host run — 2026-12-07
+
+**Verified on Windows 11 x64 (USB Realtek GbE adapter):** link, ping, SSH,
+and Stage A replay. Five simulated records/140 bytes in one datagram matched
+exactly from 192.168.50.2, sequence 0, no gaps, decoded as indices 0..4 /
+counts 10..14. A 5 s unthrottled stream from the board's generic
+`udp_stream_sender` delivered 53,659 of 53,839 datagrams (about 123 Mbit/s,
+0.33% loss). This is still a CPU-to-host transport test, not FPGA/DUT acquisition.
+
+| Observation | Resolution / reusable lesson |
+|---|---|
+| Receiver failed with `WinError 10013` on UDP 5000, then 5001. | NI Domain Service (`nidmsrv`) and NI Time Synchronization (`lktsrv`) hold them. The Windows guide uses UDP 5005 and [`direct_link_192_168_50_udp5005.json`](../N3-Codes-Ethernet/ethernet/multi_fpga_receiver/config/direct_link_192_168_50_udp5005.json). Change the firewall rule, receiver config and sender `--port` together; don't stop other services. |
+| `New-NetIPAddress` reported "The object already exists". | 192.168.50.1 remained on an unplugged onboard NIC from an earlier setup. Windows rejects one IPv4 address on two adapters; back up and move it. |
+| SSH logged in as root with no key or password. | The card was the stock Terasic Angstrom image with static eth0, not the prepared key-only card: no `n3-tools`, no `/dev/uio*`, no N3 `.rbf`. Keep it on the isolated link only. Stage A works after copying the sender with `scp -O`; live acquisition needs Stage B/C. |
+| FPGA manager reported `operating` with all four HPS bridges enabled. | Configured fabric is not evidence that the N3 design is loaded. Confirm the bitstream source and the bridge ID through UIO. |
+
 ## Move the board to Windows or Linux
 
 For the full copy-and-paste Windows procedure without Codex, use the
@@ -62,7 +78,8 @@ Windows/Linux host binary. The new host runs the Python receiver/decoder.
    Keep the board host-key verification information. Private keys are not in Git.
 2. Configure the new wired NIC as 192.168.50.1/24 if retaining the board's
    192.168.50.2 address. Avoid duplicate host IPs. Keep Wi-Fi/default routes intact.
-3. Install Python 3.10+ and an SSH client; allow incoming UDP 5000 for the
+3. Install Python 3.10+ and an SSH client; allow incoming UDP 5000 (5005 on
+   Windows hosts where NI services hold 5000/5001) for the
    acquisition interface. No extra Python packages are needed for this receiver.
 4. Use the direct-link config and a new log directory. On Linux use `python3`;
    on Windows use the installed launcher, commonly `py -3`.
@@ -96,3 +113,56 @@ verification from inference. Publishing subsequent updates requires authorizatio
 SD backups/images, private keys, known_hosts snapshots and the original
 machine-specific raw-write scripts stay local. Those scripts contain target
 identities and host paths that must not become generic flashing instructions.
+
+## Second board from a cloned card — 2026-12-07
+
+Board 1's Linux card was imaged on Windows (built-in reader, raw read of the
+partitioned first 1.6 GB) and written to a second card, verified by SHA-256.
+Board 2 then booted, was moved to 192.168.50.3 by editing
+`/etc/systemd/network/10-eth0.network`, and passed the replay as `--id 2`.
+
+| Observation | Resolution / reusable lesson |
+|---|---|
+| One 1 MiB block failed to write: it lay inside the old card's still-mounted FAT32 volume. | Dismount the target's volumes before a raw write, and always read back and compare. Rewriting the block fixed it. |
+| Both cards report serial `000000001539`. | That's the USB reader's serial, not the card's. Identify a card by partition layout and contents before writing. |
+| After editing the address and restarting `systemd-networkd`, the board answered on old and new IPs. | This old networkd keeps the previous address until reboot. Reboot and confirm only the new address answers before connecting other boards. |
+| Board MAC changed on every boot (locally administered, random). | No clash risk in practice, but the PC's neighbor cache may briefly point at the old MAC after a board reboots. |
+| Receiver got nothing from board 2. | The firewall rule allowed only 192.168.50.2. Allow the whole board range, 192.168.50.2–.13. |
+| `replay_fixture.py verify` assumed board 1. | Added `--fpga-id`; pass it with `--source-ip` for other boards. |
+
+## Two boards through a switch — 2026-12-07
+
+Boards 1 (.2) and 2 (.3) and the Windows receiver (UDP 5005) on one 100 Mbit/s
+switch; all links negotiated 100 Mbit/s. Simulated N3 replay records only.
+
+| Test | Result |
+|---|---|
+| Simultaneous one-packet replay | Both exact, each in its own log, correct ID and source IP. |
+| Paced, concurrent: 500 packets per board at ~40/s, continuous sequences | 500/500 each, sequences 0–499, 0 lost, 0 wrong ID/IP, payload exact. |
+| Flat out, concurrent: 4,000 × 1,400-byte packets per board (~82 Mbit/s each into one 100 Mbit/s link) | 2,942 and 1,549 received. The receiver's per-board loss count equalled the true missing count on each board; all received payloads intact. About 88 Mbit/s total reached the PC. |
+
+Lessons: a 100 Mbit/s switch caps the total for all boards; the unpaced sender
+can oversubscribe it, and UDP has no retransmission. Sequence-based loss counting
+can't see packets lost after the last one received (board 1's final packet).
+
+## Heartbeat packets — 2026-12-07
+
+Added packet type 3 (see `multi_fpga_receiver/docs/packet-layout.md`). Built
+natively on board 1 (gcc 4.9.3; C bridge self-test including the heartbeat byte
+image passed) and installed on both boards (old sender kept as
+`n3_udp_sender.orig`). Flat out through the switch, the receiver's lost count
+now equals sent − received on each board (1,061 + 2,939 and 3,168 + 832 of
+4,000); board 1's final packet was again lost and was caught by the stopped
+heartbeat. Not yet run here: the C-sender integration tests in
+`tests/test_n3_ethernet.py` (no C compiler on this Windows host); the
+idle-board heartbeat path on hardware, which needs UIO mode.
+
+## Board manager tool — 2026-12-07
+
+`tools/n3_boards.py` (status / provision / start / stop), described in
+README_WINDOWS section 5.5. Verified on boards 1 and 2: provision stored board
+1's ID and refused a duplicate ID 2; a one-shot replay start/stop on both;
+an endless `/dev/zero` stream stopped after about 3 s, after which
+received + lost equalled the packets each sender reported (55,188 and 54,431)
+and both `stopped` heartbeats arrived. The reboot path of provision (new
+address) has not been run yet; it will be on the next new board.

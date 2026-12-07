@@ -4,3 +4,9 @@
 __pycache__/
 *.py[cod]
 **/ethernet/logs/
+
+# SD card images, their checksums and card backups: large and board-specific, never commit
+*.img
+*.img.gz
+*.img.gz.json
+sd_backups/

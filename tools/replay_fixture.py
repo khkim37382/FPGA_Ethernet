@@ -27,7 +27,7 @@ def create(path):
     print(f"SHA256 {hashlib.sha256(records).hexdigest()}")
 
 
-def verify(expected, capture, metadata, source_ip):
+def verify(expected, capture, metadata, source_ip, fpga_id=1):
     original, received = expected.read_bytes(), capture.read_bytes()
     if not original or len(original) % 28:
         raise ValueError("expected fixture must contain complete 28-byte records")
@@ -40,10 +40,10 @@ def verify(expected, capture, metadata, source_ip):
         raise ValueError("expected one fresh five-record smoke-test datagram")
     row = rows[0]
     if (row["fpga_id"], row["sequence_number"], row["payload_size"],
-            row["source_ip"], row["packets_lost"]) != ("1", "0", "140", source_ip, "0"):
+            row["source_ip"], row["packets_lost"]) != (str(fpga_id), "0", "140", source_ip, "0"):
         raise ValueError("unexpected board ID, sequence, payload size, source IP or loss count")
     print("PASS: all 5 simulated records / 140 bytes match exactly")
-    print(f"PASS: 1 datagram, board 1, sequence 0, source {source_ip}, reported gaps 0")
+    print(f"PASS: 1 datagram, board {fpga_id}, sequence 0, source {source_ip}, reported gaps 0")
     print("This verifies replay transport only; it does not verify FPGA/UIO/DUT acquisition.")
 
 
@@ -57,12 +57,13 @@ def main():
     check.add_argument("--capture", type=Path, required=True)
     check.add_argument("--metadata", type=Path, required=True)
     check.add_argument("--source-ip", default="192.168.50.2")
+    check.add_argument("--fpga-id", type=int, default=1, help="board ID the sender used (--id)")
     args = parser.parse_args()
     try:
         if args.action == "create":
             create(args.output)
         else:
-            verify(args.expected, args.capture, args.metadata, args.source_ip)
+            verify(args.expected, args.capture, args.metadata, args.source_ip, args.fpga_id)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"FAIL: {error}\n")
 

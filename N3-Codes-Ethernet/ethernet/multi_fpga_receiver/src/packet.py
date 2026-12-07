@@ -12,6 +12,11 @@ from dataclasses import dataclass
 MAGIC = 0x46504741  # ASCII "FPGA"
 VERSION = 1
 PACKET_TYPE_SAMPLES_U16 = 1
+PACKET_TYPE_HEARTBEAT = 3
+HEARTBEAT_START, HEARTBEAT_RUNNING, HEARTBEAT_STOPPED = 1, 2, 3
+HEARTBEAT_STATE_NAMES = {HEARTBEAT_START: "start", HEARTBEAT_RUNNING: "running", HEARTBEAT_STOPPED: "stopped"}
+HEARTBEAT_FORMAT = "!B3xQ"  # state, 3 reserved bytes, uint64 data records sent so far
+HEARTBEAT_PAYLOAD_SIZE = struct.calcsize(HEARTBEAT_FORMAT)  # 12 bytes
 HEADER_WITHOUT_CRC_FORMAT = "!IBBBBIQH"
 HEADER_FORMAT = "!IBBBBIQHI"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)  # 26 bytes
@@ -73,3 +78,33 @@ def decode_u16_samples(payload: memoryview) -> tuple[int, ...]:
     if len(payload) % 2:
         raise PacketError("uint16 sample payload has odd byte length")
     return struct.unpack(f"!{len(payload) // 2}H", payload)
+
+
+@dataclass(frozen=True)
+class Heartbeat:
+    """Type-3 status packet. Its header sequence is the NEXT data sequence (not consumed)."""
+    state: int
+    records_sent: int
+
+    @property
+    def state_name(self) -> str:
+        return HEARTBEAT_STATE_NAMES[self.state]
+
+
+def encode_heartbeat(fpga_id: int, next_sequence: int, state: int, records_sent: int,
+                     timestamp: int = 0) -> bytes:
+    if state not in HEARTBEAT_STATE_NAMES:
+        raise PacketError(f"invalid heartbeat state {state}")
+    payload = struct.pack(HEARTBEAT_FORMAT, state, records_sent & 0xFFFFFFFFFFFFFFFF)
+    return encode_packet(fpga_id, next_sequence, timestamp, payload, packet_type=PACKET_TYPE_HEARTBEAT)
+
+
+def decode_heartbeat(payload: bytes | memoryview) -> Heartbeat:
+    if len(payload) != HEARTBEAT_PAYLOAD_SIZE:
+        raise PacketError(f"heartbeat payload must be {HEARTBEAT_PAYLOAD_SIZE} bytes, got {len(payload)}")
+    state, records_sent = struct.unpack(HEARTBEAT_FORMAT, payload)
+    if state not in HEARTBEAT_STATE_NAMES:
+        raise PacketError(f"invalid heartbeat state {state}")
+    if bytes(payload[1:4]) != b"\x00\x00\x00":
+        raise PacketError("heartbeat reserved bytes must be zero")
+    return Heartbeat(state, records_sent)

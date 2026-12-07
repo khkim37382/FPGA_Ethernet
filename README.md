@@ -3,17 +3,21 @@
 N3 acquisition over Ethernet for the **DE10-Standard (Cyclone V SoC)**, with
 Athena LSB, Athena FFMCU, Athena PUF, and Zeus LSB revisions.
 
-**Status:** local HDL/software checks pass. Physical DE10 Linux boot, key-based
-SSH, and a five-record HPS-to-Mac Ethernet smoke test also pass. Quartus IP
-generation/fitting/timing, matching custom N3 HPS/UIO integration and physical
-N3 daughtercard acquisition remain unverified. No hardware-validated N3 bitstream
-is included.
+**Status:** local HDL/software checks pass. On real DE10 boards, Linux boot,
+SSH, and the Ethernet path (board CPU → network → receiver) pass: from a Mac
+(2026-11-16) and from Windows with two boards through a switch, including
+per-board loss accounting with heartbeat packets (2026-12-07). The boards send
+**simulated** records. Quartus IP generation/fitting/timing, matching custom N3
+HPS/UIO integration and physical N3 daughtercard acquisition remain unverified.
+No hardware-validated N3 bitstream is included.
 
 ## Start here
 
-- **[Windows README — no Codex required](README_WINDOWS.md):** terminal commands
-  for SSH authorization, Ethernet replay/verification, Quartus build/programming,
-  and the remaining custom HPS/UIO integration requirements.
+- **[Windows README — no Codex required](README_WINDOWS.md):** start with its
+  "Start here" list. Network and firewall setup, SSH, single-board replay,
+  copying SD cards and adding boards, running several boards through a switch
+  (`tools/n3_boards.py`), Quartus build/programming, and the remaining custom
+  HPS/UIO integration requirements.
 
 - [Setup lessons and Windows/Linux portability](docs/SETUP_LESSONS.md): what we
   learned on the physical board, verified results, and moving to another host.
@@ -42,7 +46,10 @@ make test
 For actual VHDL checks, install GHDL with synthesis support and run
 `make hdl-check GHDL=/path/to/ghdl`. Build the HPS executable with
 `make arm ZIG=/path/to/zig`, or use the included ARM Linux executable at
-`ethernet/build/arm-linux/n3_udp_sender`.
+`ethernet/build/arm-linux/n3_udp_sender` (built on the board for the stock
+Terasic image; see its `BUILD.json`). On Windows without a C compiler,
+`cd N3-Codes-Ethernet/ethernet/multi_fpga_receiver; py -3 -m unittest discover -s tests`
+runs the receiver tests.
 
 ## Mac versus FPGA build host
 

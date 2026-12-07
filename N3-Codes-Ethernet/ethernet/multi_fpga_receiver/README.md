@@ -51,7 +51,7 @@ The exact FPGA-implementable binary layout is in [docs/packet-layout.md](docs/pa
 
 For the repeatable FPGA/bridge implementation procedure, see [docs/fpga-project-integration-guide.md](docs/fpga-project-integration-guide.md). It includes the portable C bridge packet builder, FPGA FIFO contract, board configuration table, payload limits, and bring-up checklist.
 
-On each source independently, a forward sequence gap increments that source’s lost count. Previously observed sequences are duplicates; older, unseen sequences are counted as out of order. Sequence arithmetic wraps correctly at uint32 rollover. The receiver validates header, exact datagram length, and CRC before any stream is updated.
+On each source independently, a forward sequence gap increments that source’s lost count. Type-3 heartbeat packets (see [packet-layout.md](docs/packet-layout.md#heartbeat-packets-type-3)) also reveal packets lost after the last one received, keep idle boards ACTIVE, mark a cleanly stopped sender STOPPED, and are logged to `fpga_NN_heartbeats.csv`. Previously observed sequences are duplicates; older, unseen sequences are counted as out of order. Sequence arithmetic wraps correctly at uint32 rollover. The receiver validates header, exact datagram length, and CRC before any stream is updated.
 
 ## Dashboard and performance
 

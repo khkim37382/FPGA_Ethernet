@@ -185,7 +185,9 @@ Get-NetIPAddress -InterfaceIndex $IfIndex -AddressFamily IPv4
 ```
 
 Confirm the selection is the dedicated board adapter, **not Wi-Fi**. Save its
-current settings before modifying it:
+current settings before modifying it. The next block replaces IPv4 address/
+gateway configuration on this selected dedicated adapter. If it already has
+another static setup you need, review that setup before proceeding:
 
 ```powershell
 $NicBackup = Join-Path ([Environment]::GetFolderPath('Desktop')) 'de10-nic-before.txt'
@@ -193,15 +195,17 @@ Get-NetIPConfiguration -InterfaceIndex $IfIndex |
     Format-List * | Out-File $NicBackup
 Get-NetIPInterface -InterfaceIndex $IfIndex -AddressFamily IPv4 |
     Format-List * | Out-File $NicBackup -Append
-Set-NetIPInterface -InterfaceIndex $IfIndex -AddressFamily IPv4 -Dhcp Disabled
-if (-not (Get-NetIPAddress -InterfaceIndex $IfIndex -AddressFamily IPv4 |
-          Where-Object IPAddress -eq '192.168.50.1')) {
-    New-NetIPAddress -InterfaceIndex $IfIndex -IPAddress 192.168.50.1 -PrefixLength 24
-}
+netsh interface ipv4 set address "name=$($Nic.Name)" source=static address=192.168.50.1 mask=255.255.255.0 gateway=none store=persistent
+if ($LASTEXITCODE -ne 0) { throw 'Static Ethernet configuration failed. Stop and inspect the error.' }
+Get-NetIPInterface -InterfaceIndex $IfIndex -AddressFamily IPv4 |
+    Format-Table InterfaceIndex, InterfaceAlias, Dhcp, ConnectionState
 Get-NetIPAddress -InterfaceIndex $IfIndex -AddressFamily IPv4
+if ((Get-NetIPInterface -InterfaceIndex $IfIndex -AddressFamily IPv4).Dhcp -ne 'Disabled') {
+    throw 'DHCP is still enabled; do not proceed until this is resolved.'
+}
 ```
 
-`New-NetIPAddress` fails with **"The object already exists"** if
+The address step fails with **"The object already exists"** if
 192.168.50.1 is still assigned to a *different* adapter, for example the
 onboard port used for an earlier setup while the board is now on a USB
 adapter. Windows will not hold the same address on two adapters. Find it with
@@ -215,15 +219,27 @@ Get-NetAdapter -InterfaceIndex $OldIf | Format-Table Name, Status
 Get-NetIPAddress -InterfaceIndex $OldIf | Format-List * |
     Out-File (Join-Path ([Environment]::GetFolderPath('Desktop')) 'de10-old-adapter-before.txt')
 Remove-NetIPAddress -InterfaceIndex $OldIf -IPAddress 192.168.50.1 -Confirm
-New-NetIPAddress -InterfaceIndex $IfIndex -IPAddress 192.168.50.1 -PrefixLength 24
 ```
+
+Then run the `netsh` block above again for the board adapter.
 
 If this adapter already had another static address or a default route, review
 and restore/reconfigure those settings deliberately; do not delete settings
 from unrelated interfaces. See Microsoft's
 [New-NetIPAddress](https://learn.microsoft.com/en-us/powershell/module/nettcpip/new-netipaddress)
 and [Set-NetIPInterface](https://learn.microsoft.com/en-us/powershell/module/nettcpip/set-netipinterface)
-reference for the networking commands.
+reference for the PowerShell inspection commands. Address configuration above
+uses Microsoft's documented
+[`netsh interface ipv4 set address`](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-interface)
+to select static addressing and set the address in one operation.
+
+If an older copy of this guide produced `Inconsistent parameters PolicyStore
+PersistentStore and Dhcp Enabled` from `New-NetIPAddress`, use the `netsh` block
+above instead. Re-select/confirm the correct NIC if using a new window. Microsoft
+notes that `Set-NetIPInterface -Dhcp` changes the active policy store; setting
+DHCP on PersistentStore is not a fix. Verify `Dhcp` is Disabled and the address
+is 192.168.50.1/24 before testing the board. This fallback is documented, but
+its success on the reporting Windows machine still needs confirmation.
 
 Allow the receiver's UDP traffic only on this direct link. The rule uses `Any`
 profile because an isolated wired connection may be classified as Public, but
@@ -853,6 +869,7 @@ update receiver/source checks consistently before scaling up.
 
 | Symptom | Check / action |
 |---|---|
+| `New-NetIPAddress` reports PersistentStore / DHCP Enabled (error 87) | Use the updated section 3 `netsh ... source=static` block on the confirmed wired NIC, in Administrator PowerShell. Verify DHCP Disabled and 192.168.50.1/24. Do not try to disable DHCP by writing PersistentStore. |
 | No link/adapter | Verify board power, RJ45 cable, adapter driver, and `Get-NetAdapter`. Link LEDs or 1 Gbit/s only establish physical carrier. |
 | Link works, no ping | Check Windows is 192.168.50.1/24 and board uses the provisioned SD/IP. A fresh Terasic download has no static address: copy a working card instead (section 11.1). Check subnet conflicts and duplicate IPs. |
 | TCP 22 fails | Linux/SSH may not have booted, or addressing differs. Inspect through UART if available; do not keep guessing passwords. |
@@ -860,7 +877,7 @@ update receiver/source checks consistently before scaling up.
 | `Permission denied (publickey)` | The Windows public key was not appended, the wrong private key was selected, or root ownership/modes differ. Return to section 4. |
 | Host-key changed warning | Verify which board/image is connected and its fingerprint using the trusted Mac/UART. Only after verification, remove the stale entry with `ssh-keygen -R 192.168.50.2`, then reconnect. |
 | `scp` reports an SFTP subsystem problem | Inspect the board's configured SFTP server. With a client that supports it, `scp -O ...` requests legacy SCP; do not change the SSH authentication policy just for copying. |
-| `New-NetIPAddress`: "The object already exists" | 192.168.50.1 is still on another adapter (for example an unplugged onboard port). Move it as shown in section 3. |
+| Setting the address: "The object already exists" | 192.168.50.1 is still on another adapter (for example an unplugged onboard port). Move it as shown in section 3. |
 | A second board sends but nothing arrives | The firewall rule must allow the whole board range `192.168.50.2-192.168.50.13`, not just board 1 (section 3). |
 | A board answers at both its old and new address | The stock image's network service keeps the old address until reboot. `provision` reboots for you; otherwise reboot the board. |
 | `provision` refuses: address already answers | Another board already has that ID's address, or board 1 (.2) is still connected while provisioning. Connect only the new board. |

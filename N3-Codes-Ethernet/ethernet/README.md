@@ -12,8 +12,11 @@ A fresh ARM sender build has also passed a physical HPS-to-Mac five-record
 simulated replay, with Linux boot and SSH verified. See
 [setup lessons](../../docs/SETUP_LESSONS.md) for the direct-link configuration
 and host-OS procedures.
-**Quartus generation/fitting/timing and physical N3 FPGA/UIO/daughtercard
-acquisition have not been run.** No copied historical bitstream contains this integration.
+Athena LSB has been generated, fitted and met timing with Quartus Prime Lite
+19.1 on Windows (2026-12-14). **That image has not been programmed onto a board,
+the other three variants and a 23.1 build have not been run, and physical N3
+FPGA/UIO/daughtercard acquisition has not been run.** No copied historical
+bitstream contains this integration.
 
 ## Open the Ethernet revisions
 
@@ -180,7 +183,10 @@ The type-1 `--decode-samples` dashboard option does not decode N3 records.
 ## Quartus build on the supported host
 
 Use Quartus Prime Standard/Lite 23.1 with Cyclone V support and both
-`quartus_sh` and `qsys-generate` on PATH. Inspect the commands first if useful:
+`quartus_sh` and `qsys-generate` on PATH. Quartus Prime Lite 19.1 also builds
+Athena LSB from these sources: the bridge component declares the `qsys 16.0`
+API level and keeps `localparam` out of the parameter port list, both of which
+19.1 requires and 23.1 accepts. Inspect the commands first if useful:
 
 ```sh
 python3 build_quartus.py --dry-run

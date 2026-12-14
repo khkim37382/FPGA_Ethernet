@@ -1,7 +1,7 @@
 """Generate the common HPS IP, derive UIO metadata and compile DE10 variants.
 
 Run on a supported Quartus host with Quartus Prime Standard/Lite 23.1 and
-Cyclone V support. This script does not program boards or modify SD cards.
+Cyclone V support (Quartus Lite 19.1 has also built Athena LSB). This script does not program boards or modify SD cards.
 """
 import argparse
 import hashlib

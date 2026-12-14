@@ -2,8 +2,7 @@
 // Athena LSB's four level/ack producers and Avalon bus all use CLOCK_50.
 // No source is acknowledged until its complete 160-bit word is buffered.
 module n3_ethernet_bridge #(
-    parameter int FIFO_DEPTH = 1024,
-    localparam int PTR_W = $clog2(FIFO_DEPTH)
+    parameter int FIFO_DEPTH = 1024
 ) (
     input logic clk, reset,
     input logic [159:0] counter_data, ivt_data, sram0_data, sram1_data,
@@ -15,6 +14,8 @@ module n3_ethernet_bridge #(
     output logic [31:0] avs_readdata,
     output logic avs_waitrequest
 );
+    // Declared in the body: Quartus 19.1 rejects localparam in the parameter port list.
+    localparam int PTR_W = $clog2(FIFO_DEPTH);
     initial begin
         if (FIFO_DEPTH < 4 || (FIFO_DEPTH & (FIFO_DEPTH-1)) != 0)
             $error("FIFO_DEPTH must be a power of two >= 4");

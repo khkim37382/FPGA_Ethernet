@@ -1,4 +1,6 @@
-package require -exact qsys 23.1
+# qsys 16.0 is the component API level, not the Quartus version: Quartus 19.1
+# rejects "qsys 23.1", and 23.1 still loads 16.0 components (as Intel's own IP does).
+package require -exact qsys 16.0
 set_module_property NAME n3_ethernet_bridge
 set_module_property VERSION 1.0
 set_module_property GROUP "ISDE"

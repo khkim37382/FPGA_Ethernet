@@ -7,9 +7,11 @@ Athena LSB, Athena FFMCU, Athena PUF, and Zeus LSB revisions.
 SSH, and the Ethernet path (board CPU → network → receiver) pass: from a Mac
 (2026-11-16) and from Windows with two boards through a switch, including
 per-board loss accounting with heartbeat packets (2026-12-07). The boards send
-**simulated** records. Quartus IP generation/fitting/timing, matching custom N3
-HPS/UIO integration and physical N3 daughtercard acquisition remain unverified.
-No hardware-validated N3 bitstream is included.
+**simulated** records. Athena LSB has been generated, compiled and met timing
+with Quartus Lite 19.1 on Windows (2026-12-14); it has not yet been programmed
+onto a board. The other variants, matching custom N3 HPS/UIO integration and
+physical N3 daughtercard acquisition remain unverified. No hardware-validated
+N3 bitstream is included.
 
 ## Start here
 

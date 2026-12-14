@@ -93,7 +93,8 @@ Host-specific procedures:
 
 For FPGA generation/programming, check the exact Quartus version's
 [official OS support matrix](https://www.altera.com/developers/software/os-support).
-The project currently specifies Quartus 23.1 with Cyclone V support. Native
+The project currently specifies Quartus 23.1 with Cyclone V support; Quartus
+Lite 19.1 has also built Athena LSB (see "Quartus 19.1 build" below). Native
 Windows/Linux hardware and drivers still need their own setup; Windows on ARM
 or an arbitrary Linux architecture is not automatically supported.
 
@@ -166,3 +167,38 @@ an endless `/dev/zero` stream stopped after about 3 s, after which
 received + lost equalled the packets each sender reported (55,188 and 54,431)
 and both `stopped` heartbeats arrived. The reboot path of provision (new
 address) has not been run yet; it will be on the next new board.
+
+## Quartus 19.1 build — 2026-12-14
+
+The laptop already had Quartus Prime Lite 19.1 (Build 670) with Cyclone V, and
+installing 23.1 needs 14 GB plus a MyAltera sign-in, so Athena LSB was built
+with 19.1 first. Three failures, each fixed in the shared bridge:
+
+- `n3_ethernet_bridge 1.0 not found`: `n3_ethernet_bridge_hw.tcl` required
+  `qsys 23.1`, and 19.1 reported "can't find package qsys exactly 19.1" when
+  that was tried too (seen with `ip-make-ipx --source-directory=rtl`). That
+  number is the component API level, not the Quartus version. Intel's own
+  19.1 IP declares 12.1–16.0; the bridge now declares `qsys 16.0`.
+- `Error (10170) ... near text "localparam"`: 19.1 rejects a `localparam` in
+  the parameter port list. `PTR_W` moved into the module body; same hardware.
+- `n3_hps.qsys` needed no change: 19.1 loaded the 23.1-tagged `altera_hps`,
+  `clock_source` and connections and generated them as its own versions.
+
+Result: generation, UIO metadata and compilation succeeded; fitter successful;
+no negative slack in any setup/hold corner; 2,036 ALMs (5%), 22 RAM blocks.
+Expected critical warnings: 26 "will power up to High" from the original
+`SRAM_main.vhd`, and 72 `HPS_DDR3_*` pins plus RZQ with no explicit location
+(dedicated HPS pins placed by the fitter). All 120 GPIO/HSMC daughtercard pins
+kept their assigned locations. The generated UIO record gives physical address
+`0xff210000`, span `0x80`. The image has not been programmed onto a board yet.
+
+USB-Blaster II on Windows 11: the DE10-Standard's square Type-B port next to the
+power jack; the driver installed automatically and `jtagconfig` showed
+`DE-SoC [USB-1]` with `SOCVHPS` and `02D020DD` (the Cyclone V SoC A6 JTAG ID).
+
+Bench supply: the N3 notes ask for VDD 0.75 V / 100 mA and VDDPST 1.2 V /
+500 mA limits. On an analog supply such as the GW Instek GPC-3030 the ammeter
+shows the current actually flowing, not the limit, so set each limit by
+unplugging the board, shorting that channel's terminals and turning CURRENT to
+the limit. A channel showing C.C. with the board connected is drawing more than
+its limit: stop and investigate before programming the FPGA.

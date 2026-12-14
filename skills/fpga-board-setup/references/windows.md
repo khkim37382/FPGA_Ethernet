@@ -24,7 +24,10 @@ native Windows Python for a direct cable unless WSL networking has been verified
 For Quartus builds/programming, check the exact Windows release, CPU architecture,
 Quartus edition/version, Cyclone V support and USB-Blaster driver. Supported
 Windows x64 and Windows on ARM are different cases. The N3 project targets
-Quartus 23.1; do not silently replace it with the newest release.
+Quartus 23.1; do not silently replace it with the newest release. If the host
+already has Quartus Lite 19.1 with Cyclone V, check for it first
+(`C:\intelFPGA_lite\19.1`): it has built Athena LSB from the unchanged sources,
+which saves a 14 GB install and a MyAltera sign-in.
 
 ## Reuse an already-provisioned DE10
 

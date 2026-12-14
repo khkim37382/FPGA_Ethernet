@@ -12,7 +12,7 @@ DE10-Lite and DE10-Nano are different boards and are not drop-in substitutes.
 | Stage | What it proves | Current status |
 |---|---|---|
 | A: existing SD + Windows receiver + board replay | Linux boot, SSH, ARM sender, Ethernet, capture and decode | Passed from macOS (2026-11-16) and from Windows x64 (2026-12-07, UDP 5005, stock Terasic SD; see docs/SETUP_LESSONS.md) |
-| B: Quartus generation, compilation and programming | A newly built `N3_Ethernet` FPGA image | Workflow prepared; actual Quartus build/timing still outstanding |
+| B: Quartus generation, compilation and programming | A newly built `N3_Ethernet` FPGA image | Athena LSB generated, compiled and met timing with Quartus Lite **19.1** on Windows (2026-12-14, section 6). Not yet programmed onto a board; 23.1 build not run. Other variants not built |
 | A+: several boards through a switch | Per-board IDs/addresses, simultaneous streams, per-board loss accounting with heartbeats | Passed with 2 boards on Windows (2026-12-07), section 5.5 |
 | C: matching HPS boot/UIO + real N3 daughtercard | Live FPGA/DUT acquisition | Requires target-matched boot integration and physical validation; no ready-made custom SD image is supplied |
 
@@ -52,8 +52,11 @@ Contents: [prerequisites](#1-hardware-and-windows-tools),
 
 Have the DE10-Standard's normal power supply, prepared microSD card, Ethernet
 cable, and a Windows wired NIC or USB-to-Ethernet adapter. For FPGA programming,
-add a USB data cable to the **USB-Blaster** port. The separate **UART TO USB
-Mini-B** port is an optional Linux console, useful for recovery. Neither USB
+add a USB A-to-B ("printer") cable to the **USB-Blaster II** port, the square
+**USB Type-B** connector next to the power jack. The separate **UART TO USB
+Mini-B** port is an optional Linux console, useful for recovery. The flat
+Type-A ports are USB host ports for the board's Linux; never connect those to
+the PC. Neither USB
 connection replaces the board power supply.
 
 For several boards, also have an Ethernet switch with a port for each board plus
@@ -552,6 +555,19 @@ Quartus Pro or substitute a different FPGA family merely because it is newer.
 The source revisions identify Quartus 23.1std; an upgrade should be a separate,
 reviewed change.
 
+**Already have Quartus Prime Lite 19.1 with Cyclone V?** You can use it instead
+of installing 23.1 (about 14 GB). On 2026-12-14 Athena LSB was generated,
+compiled and met timing with 19.1 Lite (Build 670) on Windows, from this
+repository's sources unchanged: the shared bridge is written to load in both
+19.1 and 23.1, and 19.1 accepts `n3_hps.qsys` as saved by 23.1. Use
+`C:\intelFPGA_lite\19.1\quartus` in section 6.1 and follow the same steps. Expect
+19.1 to report about 26 "will power up to High" critical warnings from the
+original SRAM code and a missing location for 72 `HPS_DDR3_*` pins; those DDR3
+pins are dedicated HPS pins that the fitter places correctly. Every `GPIO` and
+`HSMC` pin must keep its assigned location. Only Athena LSB has been built with
+19.1; Quartus adds `LAST_QUARTUS_VERSION` changes to the project file, which
+you should not commit.
+
 Download the installer and matching Cyclone V device package from the
 [official Quartus Lite 23.1 Windows page](https://www.altera.com/downloads/fpga-development-tools/quartus-prime-lite-edition-design-software-version-23-1-windows).
 Keep the installer/device package together and select Cyclone V during setup.
@@ -690,6 +706,17 @@ quartus_pgm --list
 
 Expected: a programming cable and the Cyclone V SoC chain. Use the actual
 listed cable/device order; the HPS and FPGA may appear as separate chain entries.
+A DE10-Standard on Windows 11 (driver installed automatically) showed:
+
+```text
+1) DE-SoC [USB-1]
+  4BA00477   SOCVHPS
+  02D020DD   5CSEBA6(.|ES)/5CSEMA6/..
+```
+
+`02D020DD` is the JTAG ID shared by the Cyclone V SoC parts of this size,
+including `5CSXFC6D6`, so the alternative names are expected. Device Manager
+lists "Altera USB-Blaster II (JTAG interface)".
 
 ### 7.2 Recommended GUI programming
 

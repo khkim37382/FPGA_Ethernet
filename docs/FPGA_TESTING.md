@@ -33,7 +33,8 @@ N3 daughtercard -> FPGA producer/FIFO -> HPS Linux/UIO -> ARM UDP sender
 Quartus supports Windows and Linux; see the
 [official OS support page](https://www.altera.com/developers/software/os-support).
 Use the project's specified Quartus Prime Standard/Lite 23.1 with Cyclone V
-support. Check the exact supported OS for the selected release. A remote build
+support; Quartus Lite 19.1 has also built Athena LSB (see
+[setup lessons](SETUP_LESSONS.md)). Check the exact supported OS for the selected release. A remote build
 host is usable from a Mac; board programming still needs an appropriate
 connection to the hardware.
 
